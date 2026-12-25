@@ -1,0 +1,8 @@
+"IBAN/BBAN","Munt","BIC","Volgnr","Datum","Rentedatum","Bedrag","Saldo na trn","Tegenrekening IBAN/BBAN","Naam tegenpartij","Naam uiteindelijke partij","Naam initiërende partij","BIC tegenpartij","Code","Batch ID","Transactiereferentie","Machtigingskenmerk","Incassant ID","Betalingskenmerk","Omschrijving-1","Omschrijving-2","Omschrijving-3","Reden retour","Oorspr bedrag","Oorspr munt","Koers"
+"NL87RABO0394497392","EUR","RABONL2U","0000000001","2025-03-10","2025-03-10","-45,20","1200,00","","Albert Heijn 1626","","","","bc","","","","","","Betaalautomaat","","",""
+"NL87RABO0394497392","EUR","RABONL2U","0000000002","2025-03-11","2025-03-11","-12,80","1187,20","","AH Leenderweg","","","","bc","","","","","","Betaalautomaat","","",""
+"NL87RABO0394497392","EUR","RABONL2U","0000000003","2025-03-12","2025-03-12","-23,15","1164,05","","AH Eindhoven 8563","","","","bc","","","","","","Betaalautomaat","","",""
+"NL87RABO0394497392","EUR","RABONL2U","0000000004","2025-03-13","2025-03-13","-14,38","1149,67","NL12ABNA0123456789","TELE2","","","","ei","","","","","","Tele2 factuur","","",""
+"NL87RABO0394497392","EUR","RABONL2U","0000000005","2025-03-14","2025-03-14","-99,99","1049,68","NL12ABNA0123456789","TELE2","","","","ei","","","","","","Extra kosten","","",""
+"NL87RABO0394497392","EUR","RABONL2U","0000000006","2025-03-15","2025-03-15","-180,00","869,68","NL99INGB0001234567","Belastingdienst","","","","ei","","","","","","26-SVH-3 wegenbelasting","","",""
+"NL87RABO0394497392","EUR","RABONL2U","0000000007","2025-03-16","2025-03-16","+25,50","895,18","","Unknown Shop XYZ","","","","cb","","","","","","Terugbetaling","","",""
