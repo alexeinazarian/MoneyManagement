@@ -133,19 +133,35 @@ public sealed class MainViewModel : ObservableObject
 
     public void RefreshAvailableCategories()
     {
-        AvailableCategories.Clear();
         var ordered = _conversionService.Store.Categories
             .OrderBy(c => c.IsSystem ? 0 : 1)
-            .ThenBy(c => c.FullName, StringComparer.OrdinalIgnoreCase);
+            .ThenBy(c => c.FullName, StringComparer.OrdinalIgnoreCase)
+            .Select(c => c.FullName)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
-        foreach (var category in ordered)
+        if (!ordered.Contains(CategoryDefinition.UnknownCategoryName, StringComparer.Ordinal))
         {
-            AvailableCategories.Add(category.FullName);
+            ordered.Insert(0, CategoryDefinition.UnknownCategoryName);
         }
 
-        if (!AvailableCategories.Contains(CategoryDefinition.UnknownCategoryName))
+        // Update in place instead of calling Clear(): Reset wipes SelectedItem on every bound
+        // OneWay ComboBox in the DataGrid, making assigned categories appear blank.
+        for (var i = AvailableCategories.Count - 1; i >= 0; i--)
         {
-            AvailableCategories.Insert(0, CategoryDefinition.UnknownCategoryName);
+            if (!ordered.Contains(AvailableCategories[i], StringComparer.Ordinal))
+            {
+                AvailableCategories.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            var desired = ordered[i];
+            if (!AvailableCategories.Contains(desired))
+            {
+                AvailableCategories.Insert(i, desired);
+            }
         }
     }
 
