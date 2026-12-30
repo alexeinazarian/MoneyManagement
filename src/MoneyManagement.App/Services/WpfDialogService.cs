@@ -80,7 +80,16 @@ public sealed class WpfDialogService : IDialogService
 
     public void OpenCategoryManager()
     {
-        var vm = new CategoryManagerViewModel(_conversionService, _mainViewModel?.CompanyGroups);
+        var vm = new CategoryManagerViewModel(
+            _conversionService,
+            _mainViewModel?.CompanyGroups,
+            (title, message) => MessageBox.Show(
+                _owner,
+                message,
+                title,
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No) == MessageBoxResult.Yes);
         var window = new CategoryManagerWindow(vm) { Owner = _owner };
         window.ShowDialog();
     }

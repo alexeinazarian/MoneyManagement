@@ -228,6 +228,209 @@ public sealed class CategoryAndAliasTests : IDisposable
         Assert.Equal("?", vm.CompanyGroups.Single(g => g.CanonicalName == "Unknown Place").SelectedCategory);
     }
 
+    [Fact]
+    public void RenameCategory_UpdatesStoreProfilesActiveGroupsConflictsAndAmountRules()
+    {
+        var csvPath = Path.Combine(_tempDir, "sample.csv");
+        File.WriteAllText(csvPath,
+            "\"IBAN/BBAN\",\"Munt\",\"BIC\",\"Volgnr\",\"Datum\",\"Rentedatum\",\"Bedrag\",\"Saldo na trn\",\"Tegenrekening IBAN/BBAN\",\"Naam tegenpartij\"\n" +
+            "\"NL87RABO0394497392\",\"EUR\",\"RABONL2U\",\"1\",\"2025-03-10\",\"2025-03-10\",\"-12,34\",\"100,00\",\"\",\"Albert Heijn 1626\"\n" +
+            "\"NL87RABO0394497392\",\"EUR\",\"RABONL2U\",\"2\",\"2025-03-11\",\"2025-03-11\",\"-20,00\",\"80,00\",\"\",\"de Bijenkorf\"\n" +
+            "\"NL87RABO0394497392\",\"EUR\",\"RABONL2U\",\"3\",\"2025-03-12\",\"2025-03-12\",\"-45,00\",\"35,00\",\"\",\"OpGroen (VH AON) / KNMV\"\n");
+
+        var events = new List<(NotifyCollectionChangedAction Action, string? Item)>();
+        var notifiedGroups = new List<string>();
+        MainViewModel? vm = null;
+
+        var dialog = new NoOpDialogService
+        {
+            OnOpenCategoryManager = () =>
+            {
+                var managerVm = new CategoryManagerViewModel(_service, vm!.CompanyGroups);
+                managerVm.SelectedCategory = managerVm.Categories.First(c => c.FullName == "food:supermarket");
+                managerVm.RenameCategoryParent = "food";
+                managerVm.RenameCategoryName = "groceries";
+                managerVm.RenameCategory();
+                Assert.False(managerVm.HasError);
+
+                // Also rename a conflict candidate category that has an amount list
+                managerVm.SelectedCategory = managerVm.Categories.First(c => c.FullName == "house:AON");
+                managerVm.RenameCategoryParent = "insurance";
+                managerVm.RenameCategoryName = "AON";
+                managerVm.RenameCategory();
+                Assert.False(managerVm.HasError);
+            }
+        };
+
+        vm = new MainViewModel(_service, new NoOpLookupService(), dialog);
+        vm.LoadCsvFile(csvPath);
+        foreach (var group in vm.CompanyGroups)
+        {
+            group.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(CompanyGroup.SelectedCategory))
+                {
+                    notifiedGroups.Add(group.CanonicalName);
+                }
+            };
+        }
+
+        vm.AvailableCategories.CollectionChanged += (_, e) =>
+        {
+            var item = e.Action == NotifyCollectionChangedAction.Add ? e.NewItems?[0] as string
+                : e.Action == NotifyCollectionChangedAction.Remove ? e.OldItems?[0] as string
+                : null;
+            events.Add((e.Action, item));
+        };
+
+        vm.OpenCategoryManager();
+
+        Assert.DoesNotContain(events, e => e.Action == NotifyCollectionChangedAction.Reset);
+        Assert.DoesNotContain(events, e => e.Action == NotifyCollectionChangedAction.Move);
+        // Inserted before removing old name
+        var addIndex = events.FindIndex(e => e is { Action: NotifyCollectionChangedAction.Add, Item: "food:groceries" });
+        var removeIndex = events.FindIndex(e => e is { Action: NotifyCollectionChangedAction.Remove, Item: "food:supermarket" });
+        Assert.True(addIndex >= 0 && removeIndex > addIndex);
+
+        var ahGroup = vm.CompanyGroups.Single(g => g.CanonicalName == "Albert Heijn");
+        var bijenkorfGroup = vm.CompanyGroups.Single(g => g.CanonicalName == "de Bijenkorf");
+        var opGroenGroup = vm.CompanyGroups.Single(g => g.CanonicalName == "OpGroen (AON)");
+
+        Assert.Equal("food:groceries", ahGroup.SelectedCategory);
+        Assert.Equal("food:groceries", ahGroup.Transactions[0].ResolvedCategory);
+        Assert.Contains("Albert Heijn", notifiedGroups);
+
+        // Unrelated row untouched
+        Assert.Equal("clothes", bijenkorfGroup.SelectedCategory);
+        Assert.DoesNotContain("de Bijenkorf", notifiedGroups);
+
+        // Conflict candidate updated consistently
+        Assert.Contains("insurance:AON", opGroenGroup.ConflictCandidates);
+        Assert.DoesNotContain("house:AON", opGroenGroup.ConflictCandidates);
+
+        // Verify persistence after reload, including preserved amount list
+        var reloaded = new ConversionService(new JsonStorageService(_storageDir));
+        Assert.Null(reloaded.Store.FindCategory("food:supermarket"));
+        Assert.NotNull(reloaded.Store.FindCategory("food:groceries"));
+        Assert.Equal("food:groceries", reloaded.Store.Companies.First(c => c.CanonicalName == "Albert Heijn").AssignedCategory);
+        Assert.Equal([-45, -6], reloaded.Store.FindCategory("insurance:AON")!.AmountValues.OrderBy(v => v));
+        Assert.Contains("insurance:AON", reloaded.Store.Companies.First(c => c.CanonicalName == "OpGroen (AON)").ConflictCandidates);
+    }
+
+    [Fact]
+    public void RenameCategory_ValidatesSystemReservedDuplicatesAndAllowsCaseOnlyRename()
+    {
+        Assert.Throws<InvalidOperationException>(() => _service.RenameCategory("?", "unknown"));
+        Assert.Throws<ArgumentException>(() => _service.RenameCategory("present", "   "));
+        Assert.Throws<ArgumentException>(() => _service.RenameCategory("present", "bad:name"));
+        Assert.Throws<ArgumentException>(() => _service.RenameCategory("present", "gifts", "bad:parent"));
+        Assert.Throws<InvalidOperationException>(() => _service.RenameCategory("present", "clothes"));
+
+        // Case-only rename succeeds and updates assigned profile
+        var res = _service.RenameCategory("Kancelyaria", "kancelyaria");
+        Assert.Equal("kancelyaria", res.NewFullName);
+        Assert.NotNull(_service.Store.FindCategory("kancelyaria"));
+        Assert.True(res.UpdatedProfiles > 0);
+        Assert.Equal("kancelyaria", _service.Store.Companies.First(c => c.CanonicalName == "Bruna").AssignedCategory);
+    }
+
+    [Fact]
+    public void DeleteCategory_HonoursCancel_AndWhenConfirmedReassignsToQuestionMarkWithoutReset()
+    {
+        var csvPath = Path.Combine(_tempDir, "sample.csv");
+        File.WriteAllText(csvPath,
+            "\"IBAN/BBAN\",\"Munt\",\"BIC\",\"Volgnr\",\"Datum\",\"Rentedatum\",\"Bedrag\",\"Saldo na trn\",\"Tegenrekening IBAN/BBAN\",\"Naam tegenpartij\"\n" +
+            "\"NL87RABO0394497392\",\"EUR\",\"RABONL2U\",\"1\",\"2025-03-10\",\"2025-03-10\",\"-12,34\",\"100,00\",\"\",\"Albert Heijn 1626\"\n" +
+            "\"NL87RABO0394497392\",\"EUR\",\"RABONL2U\",\"2\",\"2025-03-11\",\"2025-03-11\",\"-20,00\",\"80,00\",\"\",\"de Bijenkorf\"\n" +
+            "\"NL87RABO0394497392\",\"EUR\",\"RABONL2U\",\"3\",\"2025-03-12\",\"2025-03-12\",\"-45,00\",\"35,00\",\"\",\"OpGroen (VH AON) / KNMV\"\n");
+
+        var events = new List<NotifyCollectionChangedAction>();
+        var confirmAnswer = false;
+        string? lastConfirmMessage = null;
+        var notifiedGroups = new List<string>();
+        MainViewModel? vm = null;
+
+        var dialog = new NoOpDialogService
+        {
+            OnOpenCategoryManager = () =>
+            {
+                var managerVm = new CategoryManagerViewModel(
+                    _service,
+                    vm!.CompanyGroups,
+                    (_, message) =>
+                    {
+                        lastConfirmMessage = message;
+                        return confirmAnswer;
+                    });
+
+                // Cannot delete built-in '?'
+                managerVm.SelectedCategory = managerVm.Categories.First(c => c.FullName == "?");
+                Assert.False(managerVm.CanModifySelectedCategory);
+                Assert.False(managerVm.DeleteCategoryCommand.CanExecute(null));
+                Assert.False(managerVm.RenameCategoryCommand.CanExecute(null));
+
+                // Cancel deleting food:supermarket
+                managerVm.SelectedCategory = managerVm.Categories.First(c => c.FullName == "food:supermarket");
+                managerVm.DeleteCategory();
+                Assert.NotNull(_service.Store.FindCategory("food:supermarket"));
+                Assert.Contains("saved company/companies", lastConfirmMessage);
+
+                // Confirm deleting food:supermarket
+                confirmAnswer = true;
+                managerVm.DeleteCategory();
+                Assert.False(managerVm.HasError);
+
+                // Confirm deleting a conflict candidate
+                managerVm.SelectedCategory = managerVm.Categories.First(c => c.FullName == "house:AON");
+                managerVm.DeleteCategory();
+                Assert.False(managerVm.HasError);
+            }
+        };
+
+        vm = new MainViewModel(_service, new NoOpLookupService(), dialog);
+        vm.LoadCsvFile(csvPath);
+        foreach (var group in vm.CompanyGroups)
+        {
+            group.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(CompanyGroup.SelectedCategory))
+                {
+                    notifiedGroups.Add(group.CanonicalName);
+                }
+            };
+        }
+
+        vm.AvailableCategories.CollectionChanged += (_, e) => events.Add(e.Action);
+        vm.OpenCategoryManager();
+
+        Assert.DoesNotContain(NotifyCollectionChangedAction.Reset, events);
+        Assert.DoesNotContain("food:supermarket", vm.AvailableCategories);
+        Assert.DoesNotContain("house:AON", vm.AvailableCategories);
+
+        var ahGroup = vm.CompanyGroups.Single(g => g.CanonicalName == "Albert Heijn");
+        var bijenkorfGroup = vm.CompanyGroups.Single(g => g.CanonicalName == "de Bijenkorf");
+        var opGroenGroup = vm.CompanyGroups.Single(g => g.CanonicalName == "OpGroen (AON)");
+
+        Assert.Equal("?", ahGroup.SelectedCategory);
+        Assert.Equal("?", ahGroup.Transactions[0].ResolvedCategory);
+        Assert.Contains("Albert Heijn", notifiedGroups);
+
+        // Unrelated row untouched
+        Assert.Equal("clothes", bijenkorfGroup.SelectedCategory);
+        Assert.DoesNotContain("de Bijenkorf", notifiedGroups);
+
+        // Conflict candidate removed, remaining 2 still form conflict
+        Assert.DoesNotContain("house:AON", opGroenGroup.ConflictCandidates);
+        Assert.True(opGroenGroup.HasConflict);
+        Assert.Equal(2, opGroenGroup.ConflictCandidates.Count);
+
+        // Verify persistence after reload
+        var reloaded = new ConversionService(new JsonStorageService(_storageDir));
+        Assert.Null(reloaded.Store.FindCategory("food:supermarket"));
+        Assert.Equal("?", reloaded.Store.Companies.First(c => c.CanonicalName == "Albert Heijn").AssignedCategory);
+        Assert.DoesNotContain("house:AON", reloaded.Store.Companies.First(c => c.CanonicalName == "OpGroen (AON)").ConflictCandidates);
+    }
+
     private sealed class NoOpLookupService : IOnlineCompanyLookupService
     {
         public Task<OnlineLookupResult> LookupAsync(string companyName, IReadOnlyCollection<CategoryDefinition> existingCategories, CancellationToken cancellationToken = default)

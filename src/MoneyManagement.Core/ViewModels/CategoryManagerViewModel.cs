@@ -8,10 +8,13 @@ public sealed class CategoryManagerViewModel : ObservableObject
 {
     private readonly ConversionService _conversionService;
     private readonly IEnumerable<CompanyGroup> _activeGroups;
+    private readonly Func<string, string, bool>? _confirmDelete;
 
     private CategoryDefinition? _selectedCategory;
     private string _newCategoryName = string.Empty;
     private string _newSubcategoryParent = string.Empty;
+    private string _renameCategoryName = string.Empty;
+    private string _renameCategoryParent = string.Empty;
     private string _amountValuesText = string.Empty;
     private string _feedbackMessage = string.Empty;
     private bool _hasError;
@@ -27,12 +30,24 @@ public sealed class CategoryManagerViewModel : ObservableObject
             if (SetProperty(ref _selectedCategory, value))
             {
                 AmountValuesText = value == null ? string.Empty : string.Join(", ", value.AmountValues.OrderBy(v => v));
+                RenameCategoryName = value == null || value.IsSystem ? string.Empty : value.Name;
+                RenameCategoryParent = value == null || value.IsSystem ? string.Empty : value.Parent ?? string.Empty;
                 OnPropertyChanged(nameof(CanEditSelectedAmountList));
+                OnPropertyChanged(nameof(CanModifySelectedCategory));
                 OnPropertyChanged(nameof(SharedCompaniesWarning));
+                OnPropertyChanged(nameof(SelectedCategoryLabel));
                 SaveAmountListCommand.RaiseCanExecuteChanged();
+                RenameCategoryCommand.RaiseCanExecuteChanged();
+                DeleteCategoryCommand.RaiseCanExecuteChanged();
             }
         }
     }
+
+    public string SelectedCategoryLabel => SelectedCategory == null
+        ? "No category selected."
+        : SelectedCategory.IsSystem
+            ? "The special '?' category cannot be renamed or deleted."
+            : $"Selected: {SelectedCategory.FullName}";
 
     public string NewCategoryName
     {
@@ -44,6 +59,18 @@ public sealed class CategoryManagerViewModel : ObservableObject
     {
         get => _newSubcategoryParent;
         set => SetProperty(ref _newSubcategoryParent, value);
+    }
+
+    public string RenameCategoryName
+    {
+        get => _renameCategoryName;
+        set => SetProperty(ref _renameCategoryName, value);
+    }
+
+    public string RenameCategoryParent
+    {
+        get => _renameCategoryParent;
+        set => SetProperty(ref _renameCategoryParent, value);
     }
 
     public string AmountValuesText
@@ -65,6 +92,8 @@ public sealed class CategoryManagerViewModel : ObservableObject
     }
 
     public bool CanEditSelectedAmountList => SelectedCategory != null && !SelectedCategory.IsSystem;
+
+    public bool CanModifySelectedCategory => SelectedCategory != null && !SelectedCategory.IsSystem;
 
     public string SharedCompaniesWarning
     {
@@ -95,14 +124,22 @@ public sealed class CategoryManagerViewModel : ObservableObject
     }
 
     public RelayCommand AddCategoryCommand { get; }
+    public RelayCommand RenameCategoryCommand { get; }
+    public RelayCommand DeleteCategoryCommand { get; }
     public RelayCommand SaveAmountListCommand { get; }
 
-    public CategoryManagerViewModel(ConversionService conversionService, IEnumerable<CompanyGroup>? activeGroups = null)
+    public CategoryManagerViewModel(
+        ConversionService conversionService,
+        IEnumerable<CompanyGroup>? activeGroups = null,
+        Func<string, string, bool>? confirmDelete = null)
     {
         _conversionService = conversionService ?? throw new ArgumentNullException(nameof(conversionService));
         _activeGroups = activeGroups ?? [];
+        _confirmDelete = confirmDelete;
 
         AddCategoryCommand = new RelayCommand(AddCategory);
+        RenameCategoryCommand = new RelayCommand(RenameCategory, () => CanModifySelectedCategory);
+        DeleteCategoryCommand = new RelayCommand(DeleteCategory, () => CanModifySelectedCategory);
         SaveAmountListCommand = new RelayCommand(SaveAmountList, () => CanEditSelectedAmountList);
 
         ReloadCategories();
@@ -156,6 +193,107 @@ public sealed class CategoryManagerViewModel : ObservableObject
         }
     }
 
+    public void RenameCategory()
+    {
+        if (SelectedCategory == null)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = _conversionService.RenameCategory(
+                SelectedCategory.FullName,
+                RenameCategoryName,
+                RenameCategoryParent,
+                _activeGroups);
+
+            var targetFullName = result.NewFullName ?? result.OldFullName;
+            ReloadCategories(targetFullName);
+            HasError = false;
+
+            if (string.Equals(result.OldFullName, targetFullName, StringComparison.Ordinal))
+            {
+                FeedbackMessage = $"Category name '{targetFullName}' is unchanged.";
+            }
+            else
+            {
+                FeedbackMessage = $"Renamed '{result.OldFullName}' to '{targetFullName}' " +
+                                  $"({FormatAffectedSummary(result.UpdatedProfiles, result.UpdatedConflictProfiles, result.UpdatedActiveGroups, "updated")}).";
+            }
+        }
+        catch (Exception ex)
+        {
+            HasError = true;
+            FeedbackMessage = ex.Message;
+        }
+    }
+
+    public void DeleteCategory()
+    {
+        if (SelectedCategory == null)
+        {
+            return;
+        }
+
+        var fullName = SelectedCategory.FullName;
+        if (SelectedCategory.IsSystem)
+        {
+            HasError = true;
+            FeedbackMessage = "The special '?' category cannot be deleted.";
+            return;
+        }
+
+        var savedCompanies = _conversionService.GetCompaniesUsingCategory(fullName);
+        var conflictCompanies = _conversionService.GetConflictCompaniesUsingCategory(fullName);
+        var activeRows = _activeGroups.Count(g =>
+            string.Equals(g.SelectedCategory, fullName, StringComparison.OrdinalIgnoreCase));
+
+        if (_confirmDelete != null)
+        {
+            var details = new List<string>
+            {
+                $"Delete category '{fullName}'?"
+            };
+
+            if (savedCompanies.Count > 0 || activeRows > 0)
+            {
+                details.Add($"Affected assignments will be reassigned to '?': " +
+                            $"{savedCompanies.Count} saved company/companies, {activeRows} active CSV row(s).");
+            }
+            else
+            {
+                details.Add("No companies are currently assigned to this category.");
+            }
+
+            if (conflictCompanies.Count > 0)
+            {
+                details.Add($"It will also be removed from {conflictCompanies.Count} conflict candidate list(s).");
+            }
+
+            if (!_confirmDelete("Confirm Delete Category", string.Join("\n\n", details)))
+            {
+                HasError = false;
+                FeedbackMessage = $"Cancelled deleting '{fullName}'.";
+                return;
+            }
+        }
+
+        try
+        {
+            var result = _conversionService.DeleteCategory(fullName, _activeGroups);
+            ReloadCategories();
+            HasError = false;
+            FeedbackMessage = $"Deleted '{result.OldFullName}' " +
+                              $"({FormatAffectedSummary(result.UpdatedProfiles, result.UpdatedConflictProfiles, result.UpdatedActiveGroups, "reassigned to '?'")}).";
+        }
+        catch (Exception ex)
+        {
+            HasError = true;
+            FeedbackMessage = ex.Message;
+        }
+    }
+
     public void SaveAmountList()
     {
         if (SelectedCategory == null)
@@ -185,5 +323,21 @@ public sealed class CategoryManagerViewModel : ObservableObject
             HasError = true;
             FeedbackMessage = ex.Message;
         }
+    }
+
+    private static string FormatAffectedSummary(int profiles, int conflictProfiles, int activeGroups, string verb)
+    {
+        var parts = new List<string>
+        {
+            $"{profiles} saved company/companies {verb}",
+            $"{activeGroups} active row(s)"
+        };
+
+        if (conflictProfiles > 0)
+        {
+            parts.Add($"{conflictProfiles} conflict list(s)");
+        }
+
+        return string.Join(", ", parts);
     }
 }

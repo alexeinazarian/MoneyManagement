@@ -147,20 +147,21 @@ public sealed class MainViewModel : ObservableObject
 
         // Update in place instead of calling Clear(): Reset wipes SelectedItem on every bound
         // OneWay ComboBox in the DataGrid, making assigned categories appear blank.
-        for (var i = AvailableCategories.Count - 1; i >= 0; i--)
-        {
-            if (!ordered.Contains(AvailableCategories[i], StringComparer.Ordinal))
-            {
-                AvailableCategories.RemoveAt(i);
-            }
-        }
-
+        // Insert new items before removing obsolete ones so renames transition smoothly.
         for (var i = 0; i < ordered.Count; i++)
         {
             var desired = ordered[i];
             if (!AvailableCategories.Contains(desired))
             {
                 AvailableCategories.Insert(i, desired);
+            }
+        }
+
+        for (var i = AvailableCategories.Count - 1; i >= 0; i--)
+        {
+            if (!ordered.Contains(AvailableCategories[i], StringComparer.Ordinal))
+            {
+                AvailableCategories.RemoveAt(i);
             }
         }
     }
@@ -283,9 +284,22 @@ public sealed class MainViewModel : ObservableObject
 
     public void OpenCategoryManager()
     {
+        var previousCategories = CompanyGroups.ToDictionary(g => g, g => g.SelectedCategory);
         _dialogService.OpenCategoryManager();
         RefreshAvailableCategories();
         _conversionService.ReevaluateAllGroups(CompanyGroups);
+
+        // If a category was renamed or deleted while the manager was open, ensure bound
+        // OneWay ComboBoxes re-read the updated value now that AvailableCategories is synced.
+        foreach (var group in CompanyGroups)
+        {
+            if (previousCategories.TryGetValue(group, out var previous) &&
+                !string.Equals(previous, group.SelectedCategory, StringComparison.Ordinal))
+            {
+                group.NotifySelectedCategoryChanged();
+            }
+        }
+
         NotifySummaryChanged();
     }
 

@@ -77,6 +77,12 @@ public sealed class CompanyGroup : ObservableObject
     public bool IsUnknownCategory =>
         string.Equals(SelectedCategory, CategoryDefinition.UnknownCategoryName, StringComparison.Ordinal);
 
+    public void NotifySelectedCategoryChanged()
+    {
+        OnPropertyChanged(nameof(SelectedCategory));
+        OnPropertyChanged(nameof(IsUnknownCategory));
+    }
+
     public MatchKind MatchKind
     {
         get => _matchKind;

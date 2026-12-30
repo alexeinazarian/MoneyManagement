@@ -259,12 +259,232 @@ public sealed class ConversionService
         }
     }
 
+    public sealed record CategoryChangeResult(
+        string OldFullName,
+        string? NewFullName,
+        int UpdatedProfiles,
+        int UpdatedConflictProfiles,
+        int UpdatedActiveGroups);
+
+    public CategoryChangeResult RenameCategory(
+        string existingFullName,
+        string newName,
+        string? newParent = null,
+        IEnumerable<CompanyGroup>? activeGroups = null)
+    {
+        var category = Store.FindCategory(existingFullName)
+                       ?? throw new InvalidOperationException($"Category '{existingFullName}' was not found.");
+
+        if (category.IsSystem)
+        {
+            throw new InvalidOperationException("The special '?' category cannot be renamed.");
+        }
+
+        var cleanName = (newName ?? string.Empty).Trim();
+        var cleanParent = string.IsNullOrWhiteSpace(newParent) ? null : newParent.Trim();
+
+        if (string.IsNullOrWhiteSpace(cleanName))
+        {
+            throw new ArgumentException("Category name cannot be empty.");
+        }
+
+        if (cleanName.Contains(':'))
+        {
+            throw new ArgumentException("Category name should not contain ':'. Use the parent field to set a parent category.");
+        }
+
+        if (cleanParent != null && cleanParent.Contains(':'))
+        {
+            throw new ArgumentException("Parent category name should not contain ':'.");
+        }
+
+        var oldFullName = category.FullName;
+        var newFullName = cleanParent == null ? cleanName : $"{cleanParent}:{cleanName}";
+
+        if (string.Equals(newFullName, CategoryDefinition.UnknownCategoryName, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The special '?' category name is reserved.");
+        }
+
+        if (string.Equals(oldFullName, newFullName, StringComparison.Ordinal))
+        {
+            return new CategoryChangeResult(oldFullName, newFullName, 0, 0, 0);
+        }
+
+        var collision = Store.Categories.FirstOrDefault(c =>
+            !ReferenceEquals(c, category) &&
+            string.Equals(c.FullName, newFullName, StringComparison.OrdinalIgnoreCase));
+        if (collision != null)
+        {
+            throw new InvalidOperationException($"Category '{collision.FullName}' already exists.");
+        }
+
+        category.Name = cleanName;
+        category.Parent = cleanParent;
+
+        var updatedProfiles = 0;
+        var updatedConflictProfiles = 0;
+        foreach (var profile in Store.Companies)
+        {
+            if (string.Equals(profile.AssignedCategory, oldFullName, StringComparison.OrdinalIgnoreCase))
+            {
+                profile.AssignedCategory = newFullName;
+                updatedProfiles++;
+            }
+
+            if (ReplaceConflictCandidate(profile.ConflictCandidates, oldFullName, newFullName))
+            {
+                updatedConflictProfiles++;
+            }
+        }
+
+        var updatedActiveGroups = 0;
+        if (activeGroups != null)
+        {
+            foreach (var group in activeGroups)
+            {
+                var touched = false;
+                if (string.Equals(group.SelectedCategory, oldFullName, StringComparison.OrdinalIgnoreCase))
+                {
+                    group.SelectedCategory = newFullName;
+                    touched = true;
+                }
+
+                if (ReplaceConflictCandidate(group.ConflictCandidates, oldFullName, newFullName))
+                {
+                    group.HasConflict = group.ConflictCandidates.Count > 1;
+                    touched = true;
+                }
+
+                if (touched)
+                {
+                    updatedActiveGroups++;
+                }
+
+                _amountRuleService.EvaluateCompanyGroup(group, Store);
+            }
+        }
+
+        _storageService.SaveData(Store);
+        return new CategoryChangeResult(oldFullName, newFullName, updatedProfiles, updatedConflictProfiles, updatedActiveGroups);
+    }
+
+    public CategoryChangeResult DeleteCategory(
+        string existingFullName,
+        IEnumerable<CompanyGroup>? activeGroups = null)
+    {
+        var category = Store.FindCategory(existingFullName)
+                       ?? throw new InvalidOperationException($"Category '{existingFullName}' was not found.");
+
+        if (category.IsSystem)
+        {
+            throw new InvalidOperationException("The special '?' category cannot be deleted.");
+        }
+
+        var oldFullName = category.FullName;
+        Store.Categories.Remove(category);
+
+        var updatedProfiles = 0;
+        var updatedConflictProfiles = 0;
+        foreach (var profile in Store.Companies)
+        {
+            if (string.Equals(profile.AssignedCategory, oldFullName, StringComparison.OrdinalIgnoreCase))
+            {
+                profile.AssignedCategory = CategoryDefinition.UnknownCategoryName;
+                updatedProfiles++;
+            }
+
+            if (RemoveConflictCandidate(profile.ConflictCandidates, oldFullName))
+            {
+                updatedConflictProfiles++;
+            }
+        }
+
+        var updatedActiveGroups = 0;
+        if (activeGroups != null)
+        {
+            foreach (var group in activeGroups)
+            {
+                var touched = false;
+                if (string.Equals(group.SelectedCategory, oldFullName, StringComparison.OrdinalIgnoreCase))
+                {
+                    group.SelectedCategory = CategoryDefinition.UnknownCategoryName;
+                    touched = true;
+                }
+
+                if (RemoveConflictCandidate(group.ConflictCandidates, oldFullName))
+                {
+                    group.HasConflict = group.ConflictCandidates.Count > 1;
+                    touched = true;
+                }
+
+                if (touched)
+                {
+                    updatedActiveGroups++;
+                }
+
+                _amountRuleService.EvaluateCompanyGroup(group, Store);
+            }
+        }
+
+        _storageService.SaveData(Store);
+        return new CategoryChangeResult(oldFullName, null, updatedProfiles, updatedConflictProfiles, updatedActiveGroups);
+    }
+
     public List<string> GetCompaniesUsingCategory(string categoryFullName)
         => Store.Companies
             .Where(c => string.Equals(c.AssignedCategory, categoryFullName, StringComparison.OrdinalIgnoreCase))
             .Select(c => c.CanonicalName)
             .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+    public List<string> GetConflictCompaniesUsingCategory(string categoryFullName)
+        => Store.Companies
+            .Where(c => c.ConflictCandidates.Any(cand =>
+                string.Equals(cand, categoryFullName, StringComparison.OrdinalIgnoreCase)))
+            .Select(c => c.CanonicalName)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    private static bool ReplaceConflictCandidate(IList<string> candidates, string oldFullName, string newFullName)
+    {
+        var changed = false;
+        for (var i = candidates.Count - 1; i >= 0; i--)
+        {
+            if (!string.Equals(candidates[i], oldFullName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (candidates.Any(c => !string.Equals(c, oldFullName, StringComparison.OrdinalIgnoreCase) &&
+                                    string.Equals(c, newFullName, StringComparison.OrdinalIgnoreCase)))
+            {
+                candidates.RemoveAt(i);
+            }
+            else
+            {
+                candidates[i] = newFullName;
+            }
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    private static bool RemoveConflictCandidate(IList<string> candidates, string oldFullName)
+    {
+        var changed = false;
+        for (var i = candidates.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(candidates[i], oldFullName, StringComparison.OrdinalIgnoreCase))
+            {
+                candidates.RemoveAt(i);
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
 
     public void ReevaluateAllGroups(IEnumerable<CompanyGroup> groups)
     {
