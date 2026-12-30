@@ -9,6 +9,11 @@ public sealed class CategoryManagerViewModel : ObservableObject
     private readonly ConversionService _conversionService;
     private readonly IEnumerable<CompanyGroup> _activeGroups;
     private readonly Func<string, string, bool>? _confirmDelete;
+    private readonly Func<string?>? _pickPdfFile;
+    private readonly Func<ParsedPdfCategoryReport, IReadOnlyCollection<CategoryDefinition>, IReadOnlyList<string>?>? _showImportPreview;
+    private readonly Action<string, string>? _showInfo;
+    private readonly Action<string, string>? _showError;
+    private readonly CategoryListPdfParser _pdfParser;
 
     private CategoryDefinition? _selectedCategory;
     private string _newCategoryName = string.Empty;
@@ -127,20 +132,32 @@ public sealed class CategoryManagerViewModel : ObservableObject
     public RelayCommand RenameCategoryCommand { get; }
     public RelayCommand DeleteCategoryCommand { get; }
     public RelayCommand SaveAmountListCommand { get; }
+    public RelayCommand ImportCategoriesFromPdfCommand { get; }
 
     public CategoryManagerViewModel(
         ConversionService conversionService,
         IEnumerable<CompanyGroup>? activeGroups = null,
-        Func<string, string, bool>? confirmDelete = null)
+        Func<string, string, bool>? confirmDelete = null,
+        Func<string?>? pickPdfFile = null,
+        Func<ParsedPdfCategoryReport, IReadOnlyCollection<CategoryDefinition>, IReadOnlyList<string>?>? showImportPreview = null,
+        Action<string, string>? showInfo = null,
+        Action<string, string>? showError = null,
+        CategoryListPdfParser? pdfParser = null)
     {
         _conversionService = conversionService ?? throw new ArgumentNullException(nameof(conversionService));
         _activeGroups = activeGroups ?? [];
         _confirmDelete = confirmDelete;
+        _pickPdfFile = pickPdfFile;
+        _showImportPreview = showImportPreview;
+        _showInfo = showInfo;
+        _showError = showError;
+        _pdfParser = pdfParser ?? new CategoryListPdfParser();
 
         AddCategoryCommand = new RelayCommand(AddCategory);
         RenameCategoryCommand = new RelayCommand(RenameCategory, () => CanModifySelectedCategory);
         DeleteCategoryCommand = new RelayCommand(DeleteCategory, () => CanModifySelectedCategory);
         SaveAmountListCommand = new RelayCommand(SaveAmountList, () => CanEditSelectedAmountList);
+        ImportCategoriesFromPdfCommand = new RelayCommand(ImportCategoriesFromPdf);
 
         ReloadCategories();
     }
@@ -161,7 +178,11 @@ public sealed class CategoryManagerViewModel : ObservableObject
             Categories.Add(category);
             if (!category.IsSystem)
             {
-                parents.Add(string.IsNullOrWhiteSpace(category.Parent) ? category.Name : category.Parent);
+                parents.Add(category.FullName);
+                if (!string.IsNullOrWhiteSpace(category.Parent))
+                {
+                    parents.Add(category.Parent);
+                }
             }
         }
 
@@ -322,6 +343,61 @@ public sealed class CategoryManagerViewModel : ObservableObject
         {
             HasError = true;
             FeedbackMessage = ex.Message;
+        }
+    }
+
+    public void ImportCategoriesFromPdf()
+    {
+        var pdfPath = _pickPdfFile?.Invoke();
+        if (string.IsNullOrWhiteSpace(pdfPath))
+        {
+            return;
+        }
+
+        ParsedPdfCategoryReport report;
+        try
+        {
+            report = _pdfParser.ParseFile(pdfPath);
+        }
+        catch (PdfImportException ex)
+        {
+            HasError = true;
+            FeedbackMessage = ex.Message;
+            _showError?.Invoke("PDF Import Error", ex.Message);
+            return;
+        }
+
+        var selectedPaths = _showImportPreview != null
+            ? _showImportPreview(report, _conversionService.Store.Categories)
+            : new PdfImportPreviewViewModel(report, _conversionService.Store.Categories).GetSelectedNewFullPaths();
+
+        if (selectedPaths == null)
+        {
+            HasError = false;
+            FeedbackMessage = "PDF category import cancelled. No changes were made.";
+            return;
+        }
+
+        try
+        {
+            var summary = _conversionService.ImportCategoriesFromPdf(report, selectedPaths);
+            if (summary.AddedCount > 0)
+            {
+                ReloadCategories(summary.AddedCategoryPaths[0]);
+            }
+
+            HasError = false;
+            FeedbackMessage = summary.AddedCount == 0
+                ? "All importable entries already exist — no new categories were added."
+                : $"Imported {summary.AddedCount} new category/categories from PDF ({summary.AlreadyExistingCount} already existed, {summary.ExcludedByTypeCount} excluded).";
+
+            _showInfo?.Invoke("PDF Category Import Report", summary.FormatReport());
+        }
+        catch (Exception ex)
+        {
+            HasError = true;
+            FeedbackMessage = $"Could not save imported categories: {ex.Message}";
+            _showError?.Invoke("PDF Import Error", $"Failed to save imported categories. No changes were applied.\n\n{ex.Message}");
         }
     }
 

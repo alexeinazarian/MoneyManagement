@@ -218,11 +218,23 @@ public sealed class ConversionService
             throw new ArgumentException("Category name should not contain ':'. Use the parent field to create a subcategory.");
         }
 
+        if (cleanParent != null && HasEmptyPathSegment(cleanParent))
+        {
+            throw new ArgumentException("Parent category path contains an empty segment.");
+        }
+
         var fullName = cleanParent == null ? cleanName : $"{cleanParent}:{cleanName}";
-        var existing = Store.FindCategory(fullName);
+        if (string.Equals(fullName, CategoryDefinition.UnknownCategoryName, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The special '?' category already exists.");
+        }
+
+        var normalized = CategoryDefinition.NormalizePathForComparison(fullName);
+        var existing = Store.Categories.FirstOrDefault(c =>
+            string.Equals(CategoryDefinition.NormalizePathForComparison(c.FullName), normalized, StringComparison.Ordinal));
         if (existing != null)
         {
-            throw new InvalidOperationException($"Category '{fullName}' already exists.");
+            throw new InvalidOperationException($"Category '{existing.FullName}' already exists.");
         }
 
         var category = new CategoryDefinition
@@ -293,9 +305,9 @@ public sealed class ConversionService
             throw new ArgumentException("Category name should not contain ':'. Use the parent field to set a parent category.");
         }
 
-        if (cleanParent != null && cleanParent.Contains(':'))
+        if (cleanParent != null && HasEmptyPathSegment(cleanParent))
         {
-            throw new ArgumentException("Parent category name should not contain ':'.");
+            throw new ArgumentException("Parent category path contains an empty segment.");
         }
 
         var oldFullName = category.FullName;
@@ -470,6 +482,113 @@ public sealed class ConversionService
 
         return changed;
     }
+
+    /// <summary>
+    /// Imports selected categories from a parsed Category List PDF report atomically (all-or-nothing).
+    /// Existing categories, assignments, aliases, and amount lists are never overwritten or deleted.
+    /// New categories start unlinked with an empty amount list of their own.
+    /// </summary>
+    public PdfCategoryImportSummary ImportCategoriesFromPdf(
+        ParsedPdfCategoryReport report,
+        IEnumerable<string> selectedFullPaths)
+    {
+        if (report == null)
+        {
+            throw new ArgumentNullException(nameof(report));
+        }
+
+        var selectedSet = (selectedFullPaths ?? [])
+            .Select(CategoryDefinition.NormalizePathForComparison)
+            .Where(s => s.Length > 0)
+            .ToHashSet(StringComparer.Ordinal);
+
+        // Include any new ancestor paths required by selected subcategories.
+        var expandedSelected = new HashSet<string>(selectedSet, StringComparer.Ordinal);
+        foreach (var entry in report.Entries.Where(e => e.IsImportable))
+        {
+            var norm = CategoryDefinition.NormalizePathForComparison(entry.FullPath);
+            if (!selectedSet.Contains(norm))
+            {
+                continue;
+            }
+
+            var parentPath = entry.ParentPath;
+            while (!string.IsNullOrWhiteSpace(parentPath))
+            {
+                expandedSelected.Add(CategoryDefinition.NormalizePathForComparison(parentPath));
+                var (nextParent, _) = CategoryDefinition.SplitFullName(parentPath);
+                parentPath = nextParent;
+            }
+        }
+
+        // Build a working copy of categories so saving is strictly all-or-nothing.
+        var workingCategories = Store.Categories.ToList();
+        var existingNormalized = workingCategories
+            .Select(c => CategoryDefinition.NormalizePathForComparison(c.FullName))
+            .ToHashSet(StringComparer.Ordinal);
+        existingNormalized.Add(CategoryDefinition.NormalizePathForComparison(CategoryDefinition.UnknownCategoryName));
+
+        var addedPaths = new List<string>();
+        var alreadyExistingCount = 0;
+
+        foreach (var entry in report.Entries)
+        {
+            if (!entry.IsImportable)
+            {
+                continue;
+            }
+
+            var normalized = CategoryDefinition.NormalizePathForComparison(entry.FullPath);
+            if (existingNormalized.Contains(normalized))
+            {
+                alreadyExistingCount++;
+                continue;
+            }
+
+            if (!expandedSelected.Contains(normalized))
+            {
+                continue;
+            }
+
+            var (parent, name) = CategoryDefinition.SplitFullName(entry.FullPath);
+            workingCategories.Add(new CategoryDefinition
+            {
+                Parent = parent,
+                Name = name,
+                AmountValues = [],
+                IsSystem = false
+            });
+            existingNormalized.Add(normalized);
+            addedPaths.Add(entry.FullPath);
+        }
+
+        if (addedPaths.Count > 0)
+        {
+            // Persist a staged copy first; only mutate in-memory Store if writing succeeds.
+            var stagedStore = new AppDataStore
+            {
+                SchemaVersion = Store.SchemaVersion,
+                Categories = workingCategories,
+                Companies = Store.Companies,
+                Abbreviations = Store.Abbreviations
+            };
+
+            _storageService.SaveData(stagedStore);
+            Store.Categories = workingCategories;
+        }
+
+        return new PdfCategoryImportSummary
+        {
+            TotalEntriesInPdf = report.TotalEntryCount,
+            ExcludedByTypeCount = report.ExcludedByTypeCount,
+            SkippedExcludedParentCount = report.SkippedExcludedParentCount,
+            AlreadyExistingCount = alreadyExistingCount,
+            AddedCategoryPaths = addedPaths
+        };
+    }
+
+    private static bool HasEmptyPathSegment(string path)
+        => path.Split(':').Any(seg => string.IsNullOrWhiteSpace(seg));
 
     private static bool RemoveConflictCandidate(IList<string> candidates, string oldFullName)
     {

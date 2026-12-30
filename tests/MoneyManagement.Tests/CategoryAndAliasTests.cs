@@ -323,7 +323,8 @@ public sealed class CategoryAndAliasTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => _service.RenameCategory("?", "unknown"));
         Assert.Throws<ArgumentException>(() => _service.RenameCategory("present", "   "));
         Assert.Throws<ArgumentException>(() => _service.RenameCategory("present", "bad:name"));
-        Assert.Throws<ArgumentException>(() => _service.RenameCategory("present", "gifts", "bad:parent"));
+        Assert.Throws<ArgumentException>(() => _service.RenameCategory("present", "gifts", "bad::parent"));
+        Assert.Throws<ArgumentException>(() => _service.RenameCategory("present", "gifts", ":parent"));
         Assert.Throws<InvalidOperationException>(() => _service.RenameCategory("present", "clothes"));
 
         // Case-only rename succeeds and updates assigned profile

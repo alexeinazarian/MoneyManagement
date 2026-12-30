@@ -46,7 +46,7 @@ public sealed class CategoryDefinition
     public static (string? Parent, string Name) SplitFullName(string fullName)
     {
         var trimmed = (fullName ?? string.Empty).Trim();
-        var idx = trimmed.IndexOf(':');
+        var idx = trimmed.LastIndexOf(':');
         if (idx < 0)
         {
             return (null, trimmed);
@@ -55,6 +55,23 @@ public sealed class CategoryDefinition
         var parent = trimmed[..idx].Trim();
         var sub = trimmed[(idx + 1)..].Trim();
         return string.IsNullOrWhiteSpace(parent) ? (null, sub) : (parent, sub);
+    }
+
+    /// <summary>
+    /// Normalises a full category path for duplicate comparison: ignores case and trims/collapses
+    /// spaces around and inside each segment while preserving the hierarchy separator ':'.
+    /// </summary>
+    public static string NormalizePathForComparison(string? fullName)
+    {
+        if (string.IsNullOrWhiteSpace(fullName))
+        {
+            return string.Empty;
+        }
+
+        var segments = fullName.Split(':')
+            .Select(seg => string.Join(' ', seg.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant());
+
+        return string.Join(':', segments);
     }
 
     public static CategoryDefinition FromFullName(string fullName, IEnumerable<int>? amountValues = null, bool isSystem = false)

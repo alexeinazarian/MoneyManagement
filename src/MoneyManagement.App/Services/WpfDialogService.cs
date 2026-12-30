@@ -80,17 +80,36 @@ public sealed class WpfDialogService : IDialogService
 
     public void OpenCategoryManager()
     {
+        CategoryManagerWindow? window = null;
         var vm = new CategoryManagerViewModel(
             _conversionService,
             _mainViewModel?.CompanyGroups,
-            (title, message) => MessageBox.Show(
-                _owner,
+            confirmDelete: (title, message) => MessageBox.Show(
+                window ?? _owner,
                 message,
                 title,
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
-                MessageBoxResult.No) == MessageBoxResult.Yes);
-        var window = new CategoryManagerWindow(vm) { Owner = _owner };
+                MessageBoxResult.No) == MessageBoxResult.Yes,
+            pickPdfFile: () =>
+            {
+                var dialog = new OpenFileDialog
+                {
+                    Title = "Select Category List PDF File",
+                    Filter = "PDF Files (*.pdf)|*.pdf|All Files (*.*)|*.*",
+                    CheckFileExists = true
+                };
+                return dialog.ShowDialog(window ?? _owner) == true ? dialog.FileName : null;
+            },
+            showImportPreview: (report, existingCategories) =>
+            {
+                var previewVm = new PdfImportPreviewViewModel(report, existingCategories);
+                var previewWindow = new PdfImportPreviewWindow(previewVm) { Owner = window ?? _owner };
+                return previewWindow.ShowDialog() == true ? previewVm.GetSelectedNewFullPaths() : null;
+            },
+            showInfo: (title, message) => MessageBox.Show(window ?? _owner, message, title, MessageBoxButton.OK, MessageBoxImage.Information),
+            showError: (title, message) => MessageBox.Show(window ?? _owner, message, title, MessageBoxButton.OK, MessageBoxImage.Error));
+        window = new CategoryManagerWindow(vm) { Owner = _owner };
         window.ShowDialog();
     }
 

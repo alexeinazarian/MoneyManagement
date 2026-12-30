@@ -6,6 +6,7 @@
         <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
         <conv:InverseBoolConverter x:Key="InverseBool" />
         <conv:BoolToColorConverter x:Key="ErrorBoolToBrush" TrueColor="#B91C1C" FalseColor="#166534" />
+        <conv:LeftThicknessConverter x:Key="LeftThickness" />
 
         <SolidColorBrush x:Key="AccentBrush" Color="#2563EB" />
         <SolidColorBrush x:Key="AccentHoverBrush" Color="#1D4ED8" />
