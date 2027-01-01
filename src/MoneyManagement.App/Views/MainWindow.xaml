@@ -1,6 +1,7 @@
 <Window x:Class="MoneyManagement.App.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:MoneyManagement.App.Controls"
         Title="MoneyManagement — CSV to QIF Converter"
         Width="1260" Height="760" MinWidth="980" MinHeight="580"
         WindowStartupLocation="CenterScreen"
@@ -150,12 +151,12 @@
                     <DataGridTemplateColumn Header="Category" Width="1.6*">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <ComboBox ItemsSource="{Binding DataContext.AvailableCategories, RelativeSource={RelativeSource AncestorType=Window}}"
-                                          SelectedItem="{Binding SelectedCategory, Mode=OneWay}"
-                                          SelectionChanged="CategoryComboBox_SelectionChanged"
-                                          VerticalAlignment="Center"
-                                          Margin="4,2"
-                                          Padding="6,3" />
+                                <controls:SearchableCategoryComboBox
+                                    Categories="{Binding DataContext.AvailableCategories, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    SelectedCategory="{Binding SelectedCategory, Mode=OneWay}"
+                                    CategorySelected="CategoryComboBox_CategorySelected"
+                                    VerticalAlignment="Center"
+                                    Margin="4,2" />
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>

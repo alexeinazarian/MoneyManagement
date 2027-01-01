@@ -1,0 +1,118 @@
+<UserControl x:Class="MoneyManagement.App.Controls.SearchableCategoryComboBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="RootControl"
+             MinHeight="26">
+    <Grid>
+        <Border x:Name="InputBorder"
+                Background="#FFFFFF"
+                BorderBrush="#CBD5E1"
+                BorderThickness="1"
+                CornerRadius="3">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="22" />
+                </Grid.ColumnDefinitions>
+
+                <TextBox x:Name="SearchTextBox"
+                         Grid.Column="0"
+                         BorderThickness="0"
+                         Background="Transparent"
+                         Padding="6,3,2,3"
+                         FontSize="12.5"
+                         Foreground="#1E293B"
+                         VerticalContentAlignment="Center"
+                         TextChanged="SearchTextBox_TextChanged"
+                         PreviewKeyDown="SearchTextBox_PreviewKeyDown"
+                         PreviewMouseLeftButtonDown="SearchTextBox_PreviewMouseLeftButtonDown"
+                         GotKeyboardFocus="SearchTextBox_GotKeyboardFocus"
+                         LostKeyboardFocus="SearchTextBox_LostKeyboardFocus"
+                         ToolTip="{Binding SelectedCategory, ElementName=RootControl}" />
+
+                <ToggleButton x:Name="DropDownButton"
+                              Grid.Column="1"
+                              Background="Transparent"
+                              BorderThickness="0"
+                              Focusable="False"
+                              Cursor="Hand"
+                              PreviewMouseLeftButtonDown="DropDownButton_PreviewMouseLeftButtonDown"
+                              Click="DropDownButton_Click"
+                              ToolTip="Show categories">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border Background="{TemplateBinding Background}">
+                                <Path Data="M 0 0 L 4 4 L 8 0 Z"
+                                      Fill="#475569"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Background" Value="#F1F5F9" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </ToggleButton.Template>
+                </ToggleButton>
+            </Grid>
+        </Border>
+
+        <Popup x:Name="DropDownPopup"
+               PlacementTarget="{Binding ElementName=InputBorder}"
+               Placement="Bottom"
+               StaysOpen="False"
+               AllowsTransparency="True"
+               PopupAnimation="Fade"
+               Closed="DropDownPopup_Closed"
+               MinWidth="{Binding ActualWidth, ElementName=InputBorder}">
+            <Border Background="#FFFFFF"
+                    BorderBrush="#94A3B8"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Margin="0,1,0,0"
+                    MaxHeight="250"
+                    MinWidth="220">
+                <Grid>
+                    <ListBox x:Name="DropDownList"
+                             BorderThickness="0"
+                             Background="Transparent"
+                             FontSize="12.5"
+                             MaxHeight="246"
+                             Focusable="False"
+                             ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.CanContentScroll="True"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             PreviewMouseLeftButtonUp="DropDownList_PreviewMouseLeftButtonUp">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="8,4" />
+                                <Setter Property="Cursor" Value="Hand" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Background" Value="#EFF6FF" />
+                                    </Trigger>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter Property="Background" Value="#DBEAFE" />
+                                        <Setter Property="Foreground" Value="#1E3A8A" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                    </ListBox>
+
+                    <TextBlock x:Name="NoMatchBanner"
+                               Text="No matching category"
+                               Visibility="Collapsed"
+                               Padding="10,8"
+                               FontSize="12"
+                               FontStyle="Italic"
+                               Foreground="#64748B" />
+                </Grid>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

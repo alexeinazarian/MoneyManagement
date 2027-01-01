@@ -1,5 +1,5 @@
 using System.Windows;
-using System.Windows.Controls;
+using MoneyManagement.App.Controls;
 using MoneyManagement.Core.Models;
 using MoneyManagement.Core.ViewModels;
 
@@ -8,7 +8,6 @@ namespace MoneyManagement.App.Views;
 public partial class MainWindow : Window
 {
     private MainViewModel? _viewModel;
-    private bool _suppressSelectionChange;
 
     public MainWindow()
     {
@@ -21,41 +20,21 @@ public partial class MainWindow : Window
         DataContext = viewModel;
     }
 
-    private void CategoryComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void CategoryComboBox_CategorySelected(object sender, CategorySelectedEventArgs e)
     {
-        if (_suppressSelectionChange || _viewModel == null)
+        if (_viewModel == null || sender is not FrameworkElement element || element.DataContext is not CompanyGroup group)
         {
             return;
         }
 
-        if (sender is not ComboBox combo || combo.DataContext is not CompanyGroup group)
+        if (string.Equals(e.Category, group.SelectedCategory, StringComparison.Ordinal))
         {
             return;
         }
 
-        if (!combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin)
-        {
-            // Ignore initial data-binding population events
-            return;
-        }
-
-        if (combo.SelectedItem is not string chosen ||
-            string.Equals(chosen, group.SelectedCategory, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        _suppressSelectionChange = true;
-        try
-        {
-            // If this row was an uncertain fuzzy match and the user picked a category other than '?'
-            // directly, keep it as a manual assignment for this company rather than blindly merging
-            // unless they clicked "Confirm alias".
-            _viewModel.AssignCategoryToGroup(group, chosen, confirmAliasMerge: false, sourceKind: MatchKind.ManualAssignment);
-        }
-        finally
-        {
-            _suppressSelectionChange = false;
-        }
+        // If this row was an uncertain fuzzy match and the user picked a category other than '?'
+        // directly, keep it as a manual assignment for this company rather than blindly merging
+        // unless they clicked "Confirm alias".
+        _viewModel.AssignCategoryToGroup(group, e.Category, confirmAliasMerge: false, sourceKind: MatchKind.ManualAssignment);
     }
 }
